@@ -129,18 +129,13 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
     channel_numbers = channel_grid['chnls'] # true channel numbers of the DAS cable
     n_channels = len(channel_numbers) # number of channels
 
-    # x1_ind = channel_grid['x1_ind']
     y1_ind = channel_grid['y1_ind']
     y2_ind = channel_grid['y2_ind']
-    # x2_ind = channel_grid['x2_ind']
 
     alongshore_channel_start = range(n_channels)[y1_ind[0]] # start channel idx of the y1_leg - jump from cross to alongshore
     alongshore_channel_end = range(n_channels)[y2_ind[-1]] # end channel idx of the y2_leg - return to crossshore
 
     nf, ndir = len(awac_freqs), len(dirs) #number of frequency and direction bins
-
-    # alongshore_channel_start = config.alongshore_channel_start  # approximate first channel of the alongshore leg of the DAS cable
-    # alongshore_channel_end = config.alongshore_channel_end  # approximate last channel of the alongshore leg of the DAS cable
 
     # get the local orientation of the DAS channels relative to the FRF coordinate system - in degrees - dont need to rotate, the x, y coords were already in FRF
     channel_orientation = get_channel_orientation(channel_grid, config.orientation_half_window)
@@ -153,7 +148,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
     # waves are positive COMING FROM the north (CCW from 0) and negative when COMING FROM the south (CW from 0) -> to reverse, take the negative sign away from line 138
 
     theta0_rad_grid = np.deg2rad(theta0_deg_grid)  # convert to radians: shape of (dirs,) - directional bins in radians - no values inside the bins yet
-    channel_orientation_rad = np.deg2rad(channel_orientation)
+    channel_orientation_rad = np.deg2rad(channel_orientation) #convert the channel orientation to radians (n_channels)
 
     order = np.argsort(theta0_rad_grid) # sort the directional bins so the linear remap is monotonic
     normal_order = np.argsort(order) # inverse operation for reordering the directional bins back to the original order after remapping
@@ -234,16 +229,20 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
         S_corner = None  # spectrum for the corner of the cross and alongshore channels
         cg_corner = None
 
-        for ch in range(n_channels):
+        for ch in range(n_channels):  #loop through each channel index
 
             if calibration_flag[ch] == 0: # if the channel is flagged as bad, skip it
                 continue
+
             h1 = h_grid[ch] # get the water depth at the current channel location
+            k1 = k_grid[ch, :][:, None]  # wavenumber at the current channel location, shape : (n_freqs, 1)
+            cg1 = cg_grid[ch, :][:, None]  # group speed at the current channel location, shape : (n_freqs, 1)
+            Ks_squared = cg0[:, None] / cg1    # (nf, 1)  Cg0/Cg1 - shoaling coefficient
 
             das_PSD_raw = das_PSD_all_channels[:, ch]  # pull the DAS PSD at the current channel and time step
             das_PSD = rebin_psd(das_freqs, das_PSD_raw, awac_freqs) # rebin onto the full AWAC grid, then clip both with the same mask
 
-            if ch == config.awac600_channel_location:  #if the channel is the awac channel location
+            if ch == config.awac600_channel_location:  #if the channel index is the awac channel location
                 S1_local = S_f_theta_eta_awac.copy() #take the direction spectrum measured by the awac: shape (n_frequency bins, n_direction bins)
                 S1_integrated = np.nansum(S1_local, axis=1) * dtheta #integrate the directional spectrum over all directions to get the frequency spectrum
 
@@ -261,7 +260,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                 S1_weight_spectrum[ch, :] = S1_weight # store the weighted spectrum for later saving
                 D_weight[ch] = np.nansum(S1_local[awac_wave_band, :] * D[None, :]) / np.nansum(S1_local[awac_wave_band, :]) # compute the effective directional weight for this channel and store for later saving
 
-                das_psd_variance = np.trapezoid(das_PSD[awac_wave_band], awac_freqs[awac_wave_band]) # compute the variance of the DAS pressure spectrum over the AWAC wave band
+                das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**2)), awac_freqs[awac_wave_band]) # compute the variance of the DAS pressure spectrum over the AWAC wave band
                 awac_psd_variance = np.trapezoid(pressure_spectrum[awac_wave_band], awac_freqs[awac_wave_band]) # compute the variance of the AWAC pressure spectrum over the AWAC wave band
 
                 awac_ok = np.isfinite(awac_psd_variance) and awac_psd_variance > 0 # check if the AWAC variance is finite and positive
@@ -272,10 +271,6 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                 C[ch] = awac_psd_variance / das_psd_variance  # frequency independent calibration
                 C_f[ch, :] = pressure_spectrum[awac_wave_band] / das_PSD[awac_wave_band]  # frequency dependent calibration
                 continue
-
-            k1 = k_grid[ch, :][:, None]  # wavenumber at the current channel location, shape : (n_freqs, 1)
-            cg1 = cg_grid[ch, :][:, None]  # group speed at the current channel location, shape : (n_freqs, 1)
-            Ks_squared = cg0[:, None] / cg1    # (nf, 1)  Cg0/Cg1 - shoaling coefficient
 
             if (ch < alongshore_channel_start) or (ch > alongshore_channel_end): #cross-shore channels
 
@@ -344,11 +339,11 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
             pressure_spectrum = S1_weight * (config.rho * config.g * Kp_grid[ch]) ** 2 #convert the 1D SSE spectrum to dynamic pressure spectrum using linear wave theory
             S1_weight_spectrum[ch] = S1_weight # save the 1D SSE weighted spectrum at the current channel location
             D_weight[ch] = np.nansum(S1_local[awac_wave_band, :] * D[None, :]) / np.nansum(S1_local[awac_wave_band, :]) #scalar weight averaged over frequency and direction.
-            # 1 means waves are ~ cable orientation. 0 means perpendicular waves, oblique waves give intermediate values
+            # 1 means waves are ~ cable orientation. 0 means perpendicular waves, oblique waves give intermediate values. This is the fraction of energy the DAS cable sees.
             # no bins needed with np.nansum because it is a ratio here
 
             # Calibration
-            das_psd_variance = np.trapezoid(das_PSD[awac_wave_band], awac_freqs[awac_wave_band]) #compute the total variance of the das spectrum - band passed
+            das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**2)), awac_freqs[awac_wave_band]) #compute the total variance of the das spectrum - band passed
             awac_psd_variance = np.trapezoid(pressure_spectrum[awac_wave_band], awac_freqs[awac_wave_band]) #compute the total variance of the awac pressure spectrum - band passed
             if not (np.isfinite(das_psd_variance) and das_psd_variance > 0  #if the das and awac psd variance are not finite and greater than 0:
                     and np.isfinite(awac_psd_variance) and awac_psd_variance > 0):
@@ -374,6 +369,8 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
             "awac_directional_bins": dirs,
             "channel_number": channel_numbers,
             "water_depth": water_depth,
+            "wavenumber": k_grid,
+            "pressure_response": Kp_grid,
             "calibration_flag": calibration_flag,
         }
 

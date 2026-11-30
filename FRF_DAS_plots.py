@@ -9,12 +9,13 @@ import h5py
 import os
 import re
 import numpy as np
+import pandas as pd
 import glob
 from tqdm import tqdm
 from scipy.signal import welch, spectrogram
 from utils import clip_by_time, sequence_number, read_dasFile, time2dateTime, load_processedData, get_DAS_PSD_burst, \
     get_orientation, strain2phase, get_burst_files, get_AWAC_data, smooth_1D_spectrum, integrate_spectrum, compute_bulk_statistics, \
-    rebin_psd, smooth_2D_spectrum, get_f_k_2D, wavenumber, phase2strain
+    rebin_psd, smooth_2D_spectrum, get_f_k_2D, wavenumber, phase2strain, get_channel_orientation
 from Calibration import wavenumber
 from config import DASConfig
 
@@ -221,7 +222,7 @@ def get_signal_amplitude(strain, channel:int, sampling_frequency=2):
     #                      averaged -> smoother, more stable PSD
 
     freqs, psd = welch(strain[:, channel], fs=sampling_frequency,
-                       nperseg=256)  # return psd (strain**2/Hz) and frequency bins (Hz) - iterate over time, if chosing a channel this happens by default
+                       nperseg=512)  # return psd (strain**2/Hz) and frequency bins (Hz) - iterate over time, if chosing a channel this happens by default
 
     wave_band = (freqs >= 0.05) & (
                 freqs <= 1)  # boolean mask of incident wave frequency band outlined in the DAS paper
@@ -971,6 +972,8 @@ def Calibrated_DAS_freq_dependent_v_Model(das_data_paths, model_data_dir, calibC
 
 def C_f_v_Time(model_data_dir, save_path, channel):
 
+    #TODO: fix the channel v channel index issue on these functions
+
     calib_data_paths = sorted(glob.glob(os.path.join(model_data_dir, '*.npz')), key=sequence_number)  # list of all calibration coefficient files in the directory
 
     c_all = []  # empty array for calibration coefficients
@@ -1023,7 +1026,7 @@ def C_f_v_Time(model_data_dir, save_path, channel):
     plt.close('all')
 
 
-def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, save_path, channel, calibration='freq_independent', wave_band_min=0.05, wave_band_max=0.3, sampling_frequency=2):
+def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, save_path, channel, calibration='freq_independent', config=None):
     #compare the bulk wave statistics, Hs, Te, Thetap of both the model and the calibrated DAS for all timestamps
     assert calibration in ['freq_independent', 'freq_dependent'], "Calibration must be either 'freq_independent' or 'freq_dependent'"
 
@@ -1060,11 +1063,10 @@ def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, sav
                 # find the matching file to day to get the temporal avg over that day of data
                 match = next(  # next works with the iterator (path for path in ...) to return the first value that satisfies the condition put forth
                     path for path in calibCoeff_path
-                    if sequence_number(path) == day
+                    if sequence_number(os.path.basename(path)) == day
                 )
-                C = np.load(match)
 
-        orientation = get_orientation(channel)  # get the orientation of the selected DAS channel
+                C = np.load(match)
 
         # pull Modeled AWAC spectrum
         model_data_path = os.path.join(model_data_dir, f'Calib_{timestamp.strftime("%Y-%m-%d_%H_%M_%S")}.npz')  # define awac data path
@@ -1072,48 +1074,52 @@ def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, sav
         if 'arr_0' in model_data:
             model_data = model_data['arr_0'].item()  # open the dictionary and get past the initial format
 
+        #change the true channel number to the channel index
+        true_channels = model_data['channel_number']  #pull the true channel values
+        channel_index = np.argmin(np.abs(channel - true_channels)) #pull the index needed for slicing arrays correctly
+
+        calibration_flag = model_data['calibration_flag']  # flag for whether the calibration worked or failed a check, 1 is good, 0 means fail
+
+        if calibration_flag[channel_index] == 0: #skip data point if invalid calibration
+            continue
+
         model_Sf_full = model_data['awac_corrected_frequency_spectrum']  # awac frequency spectrum
         model_Sf = model_data['awac_cable_weighted_frequency_spectrum']  # awac frequency spectrum weighted by the incident wave direction - energy projected along the cable
 
         model_freqs = model_data['awac_frequency_bins']  # awac frequency bins
-        wave_band = (model_freqs >= wave_band_min) & (model_freqs <= wave_band_max)  # define the wave band, this will lose some information for bulk statistics but is ok as it is applied to all
+        wave_band = (model_freqs >= config.wave_band_min) & (model_freqs <= config.wave_band_max)  # define the wave band, this will lose some information for bulk statistics but is ok as it is applied to all
 
         if calibration == 'freq_independent':
             C = model_data['calibration_coefficient'] # pull the frequency independent calibration coefficient from the model data
 
-        h = model_data['water_depth']  # water depth along the cable
-        calibration_flag = model_data['calibration_flag']  # flag for whether the calibration worked or failed a check, 1 is good, 0 means fail
-
         burst_files = get_burst_files(das_data_paths, timestamp, 35)  # obtain all files inside a particular burst at the chosen target time. careful of hard coded burst duration
 
-        nperseg = round(sampling_frequency / np.diff(model_freqs)[0])  # assumes constant spacing of the model frequency bins, computes the nperseg such that PSD bins equal those of the model
+        nperseg = round(config.decimated_sampling_frequency / np.diff(model_freqs)[0])  # assumes constant spacing of the model frequency bins, computes the nperseg such that PSD bins equal those of the model
 
-        das_freqs, das_PSD_raw = get_DAS_PSD_burst(burst_files, nperseg=nperseg, sampling_frequency=sampling_frequency)  # compute the power spectral density over the burst using welch's method
+        das_freqs, das_PSD_raw = get_DAS_PSD_burst(burst_files, nperseg=nperseg, sampling_frequency=config.decimated_sampling_frequency)  # compute the power spectral density over the burst using welch's method
         # rebin onto the full AWAC grid, then clip both with the same mask
-        das_PSD_m = rebin_psd(das_freqs, das_PSD_raw[:, channel], model_freqs)
+        das_PSD_m = rebin_psd(das_freqs, das_PSD_raw[:, channel_index], model_freqs)
+
         das_PSD = das_PSD_m[wave_band]  # clip the power spectral density over the wave band
 
-        # define constants
-        rho = 1025  # kg/m^3 density of seawater
-        g = 9.81  # m/s^2 gravitational acceleration
-        h_local = h[channel]  # water depth at chosen DAS channel
+        model_Kp = model_data['pressure_response']  # pressure response factor at each awac wavenumber
 
-        model_T = 1 / model_freqs  # convert awac frequency bins to period
-        model_k = wavenumber(h_local, model_T)  # awac wavenumber at each period / frequency bin
-        model_Kp = 1 / np.cosh(model_k * h_local)  # pressure response factor at each awac wavenumber
+        model_freqs = model_freqs[wave_band]  # constrain the awac frequencies over the wave band -> this needs to stay beneath the rebinning code, otherwise will cause shape mismatch
+        model_Kp = model_Kp[channel_index, wave_band]  # constrain the awac pressure response factor over the wave band at a particular channel
 
-        model_freqs = model_freqs[wave_band]  # constrain the awac frequencies over the wave band
-        model_Kp = model_Kp[wave_band]  # constrain the awac pressure response factor over the wave band
-
-        Seta_f_model = model_Sf[channel, wave_band].T #weighted frequency spectrum
-        Seta_f_awac_full = model_Sf_full[channel, wave_band].T #full unweighted spectrum
+        Seta_f_model = model_Sf[channel_index, wave_band].T #weighted frequency spectrum
+        Seta_f_awac_full = model_Sf_full[channel_index, wave_band].T #full unweighted spectrum
         # get the directional weighting of the spectrum along the cable, this is the ratio of the weighted frequency spectrum to the full spectrum - exact same for the DAS and AWAC. (n_freqs)
-        D_eff = Seta_f_model / Seta_f_awac_full
+        D_eff = Seta_f_model / Seta_f_awac_full  #should be all 1 for no directional weight, intermediate values for oblique waves + directional weight
 
         # correct DAS spectrum to convert from phase_shifts to pressure
-        Sp_f_das = (das_PSD * C[channel])   # the calibration coefficient is for a pressure spectra
-        Seta_f_das_weighted = Sp_f_das / ((rho * g * model_Kp) ** 2)  # convert to surface elevation spectrum using the pressure response factor - directionally weighted
-        Seta_f_das_full = Seta_f_das_weighted / D_eff  # recover the full spectrum by dividing by the directional weight of the spectrum along the cable
+        if calibration == 'freq_independent':
+            Sp_f_das = (das_PSD * C[channel_index]) #/ ((model_data['wavenumber'][channel_index, wave_band])**2)   # the calibration coefficient is for a pressure spectra
+        else:
+            Sp_f_das = (das_PSD * C[channel_index])
+        Seta_f_das = Sp_f_das / ((config.rho * config.g * model_Kp) ** 2)  # convert to surface elevation spectrum using the pressure response factor - directionally weighted
+        Seta_f_das_full = Seta_f_das / D_eff  # recover the full spectrum by dividing by the directional weight of the spectrum along the cable
+        #dividing the das by the fraction of energy the cable sees gives an estimate of the total energy seen by the AWAC
 
         #compute significant wave height for both the DAS and AWAC, don't need frequency band because it is already masked
         Hs_das, _, _ = compute_bulk_statistics(Seta_f_das_full, None, model_freqs, None, None) #significant wave height derived from das spectrum
@@ -1143,12 +1149,15 @@ def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, sav
     Hs_rmse = np.sqrt(Hs_error / len(timestamps))
     Te_rmse = np.sqrt(Te_error / len(timestamps))
 
-    #add information to the plots
-    axes[0].plot(timestamps, Hs_das_values, 'o-', color='blue', label='DAS Hs')
-    axes[0].plot(timestamps, Hs_awac_values, 'o-', color='orange', label='AWAC Hs')
+    start_time = timestamps[0]
+    end_time = timestamps[-1]
 
-    axes[1].plot(timestamps, Te_das_values, 'o-', color='blue', label='DAS Te')
-    axes[1].plot(timestamps, Te_awac_values, 'o-', color='orange', label='AWAC Te')
+    #add information to the plots
+    axes[0].plot(timestamps, Hs_awac_values, 'o-', color='blue', label='AWAC Hs')
+    axes[0].plot(timestamps, Hs_das_values, 'o-', color='orange', label='DAS Hs')
+
+    axes[1].plot(timestamps, Te_awac_values, 'o-', color='blue', label='AWAC Te')
+    axes[1].plot(timestamps, Te_das_values, 'o-', color='orange', label='DAS Te')
 
     axes[0].legend()
     axes[0].grid(True)
@@ -1159,7 +1168,53 @@ def Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, calibCoeff_path, sav
     axes[1].set_title(f'Energy Weighted Period (Te), RMSE={Te_rmse:.2f} s')
 
     plt.tight_layout()
-    plt.savefig(os.path.join(save_path, f'wave_stats_Channel_{channel}_{calibration}.png'))
+    plt.savefig(os.path.join(save_path, f'{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}_wave_stats_Channel_{channel}_{calibration}.png'))
+    plt.show()
+    plt.close('all')
+
+    #one to one plot colored by mean wave direction
+    data_path = './data/FRF-ocean_waves_waverider-17m_202609.nc'
+    import xarray as xr
+    import pandas as pd
+    data = xr.open_dataset(data_path)
+    meanDirection = data['waveMeanDirection'].values
+    dir_time = data['time'].values.astype('datetime64[ns]')
+
+    # for each DAS/AWAC burst timestamp, find the closest mean direction sample
+    burst_times = np.array(timestamps, dtype='datetime64[ns]')
+    matched_dir = np.empty(len(burst_times))
+    for i, t in enumerate(burst_times):
+        idx = np.argmin(np.abs(dir_time - t))
+        matched_dir[i] = meanDirection[idx]
+
+    from matplotlib.colors import TwoSlopeNorm
+
+    center = 71.8535
+    vmin = np.nanmin(matched_dir)
+    vmax = np.nanmax(matched_dir)
+
+    # vmin < vcenter < vmax is required
+    norm = TwoSlopeNorm(vcenter=center, vmin=min(vmin, center - 1e-6), vmax=max(vmax, center + 1e-6))
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 8))
+
+    sc1 = axes[0].scatter(Hs_awac_values, Hs_das_values, c=matched_dir, cmap='coolwarm', s=5, norm=norm)
+    axes[0].axline((0, 0), slope=1, color='black', linestyle='--', label='1:1 Line')
+    axes[0].set_xlabel('Hs from AWAC (m)')
+    axes[0].set_ylabel('Hs from DAS (m)')
+    # axes[0].set_aspect('equal')
+
+    axes[1].scatter(Te_awac_values, Te_das_values, c=matched_dir, cmap='coolwarm', s=5, norm=norm)
+    axes[1].axline((0, 0), slope=1, color='black', linestyle='--', label='1:1 Line')
+    axes[1].set_xlabel('Te from AWAC (s)')
+    axes[1].set_ylabel('Te from DAS (s)')
+    # axes[1].set_aspect('equal')
+
+    # Add a single colorbar above both plots
+    cbar = fig.colorbar(sc1, ax=axes, location='top', pad=0.08)
+    cbar.set_label('Mean Direction (degrees)')
+
+    plt.savefig(config.figure_directory / f'bulk_wave_stats/{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}_1to1_dasvawac_channel:{channel}_{calibration}.png')
     plt.show()
     plt.close('all')
 
@@ -1300,35 +1355,35 @@ def C_f_v_direction_comp(weighted_dir, unweighted_dir, save_dir, channel, config
     # D_arr = np.array(d_all)                                  # (n_bursts, n_freq)
     # Cw_rel = np.array(cw_all) / np.nanmedian(cw_all, axis=0)
     # Cu_rel = np.array(cu_all) / np.nanmedian(cu_all, axis=0)
-
+    #
     # logCw = np.log(np.array(cw_all))
     # logCu = np.log(np.array(cu_all))
-
-    # def mad(x):
-    #     return 1.4826 * np.nanmedian(np.abs(x - np.nanmedian(x, axis=0)), axis=0)
-    #
-    # std_w, std_u = np.nanstd(logCw, axis=0), np.nanstd(logCu, axis=0)
-    # mad_w, mad_u = mad(logCw), mad(logCu)
-    #
-    # f_band = freqs[wave_band]
-    # fig_s, axs = plt.subplots(1, 2, figsize=(14, 5), sharex=True, sharey=True)
-    # for ax_s, (s_u, s_w), name in zip(axs, ((std_u, std_w), (mad_u, mad_w)),
-    #                                    ('std( ln C )', 'MAD( ln C )')):
-    #     ax_s.plot(f_band, s_u, 'o-', label='Unweighted')
-    #     ax_s.plot(f_band, s_w, 'o-', label='Weighted')
-    #     ax_s.set_xlabel('Frequency (Hz)')
-    #     ax_s.set_ylabel(f'{name} across time')
-    #     ax_s.legend()
-    #     ax_s.grid(alpha=0.3)
-    # fig_s.savefig(f'{save_dir}/channel_{channel}_C_stability.png')
-    #
-    # print('median std  unweighted:', np.nanmedian(std_u), ' weighted:', np.nanmedian(std_w))
-    # print('median MAD  unweighted:', np.nanmedian(mad_u), ' weighted:', np.nanmedian(mad_w))
-
+    # #
+    # # def mad(x):
+    # #     return 1.4826 * np.nanmedian(np.abs(x - np.nanmedian(x, axis=0)), axis=0)
+    # #
+    # # std_w, std_u = np.nanstd(logCw, axis=0), np.nanstd(logCu, axis=0)
+    # # mad_w, mad_u = mad(logCw), mad(logCu)
+    # #
+    # # f_band = freqs[wave_band]
+    # # fig_s, axs = plt.subplots(1, 2, figsize=(14, 5), sharex=True, sharey=True)
+    # # for ax_s, (s_u, s_w), name in zip(axs, ((std_u, std_w), (mad_u, mad_w)),
+    # #                                    ('std( ln C )', 'MAD( ln C )')):
+    # #     ax_s.plot(f_band, s_u, 'o-', label='Unweighted')
+    # #     ax_s.plot(f_band, s_w, 'o-', label='Weighted')
+    # #     ax_s.set_xlabel('Frequency (Hz)')
+    # #     ax_s.set_ylabel(f'{name} across time')
+    # #     ax_s.legend()
+    # #     ax_s.grid(alpha=0.3)
+    # # fig_s.savefig(f'{save_dir}/channel_{channel}_C_stability.png')
+    # #
+    # # print('median std  unweighted:', np.nanmedian(std_u), ' weighted:', np.nanmedian(std_w))
+    # # print('median MAD  unweighted:', np.nanmedian(mad_u), ' weighted:', np.nanmedian(mad_w))
+    # #
     # time_mpl = mdates.date2num(time)
     # norm = plt.Normalize(time_mpl.min(), time_mpl.max())
     # cmap = plt.get_cmap('viridis')
-    #
+    # #
     # fig, axes = plt.subplots(1, 2, figsize=(15, 7), sharex=True, sharey=True)
     #
     # for ax, C_rel, title in zip(axes, (Cu_rel, Cw_rel), ('Unweighted', 'Weighted')):
@@ -1417,6 +1472,157 @@ def f_k_plot(das_data_paths, das_xyz_grid, target_time, channel_start, channel_e
     plt.close('all')
 
 
+def dasGain_v_angle(model_data_dir, channel=None, orientation_path=None, calibration=None, config=None):
+
+    assert calibration in ['freq_independent', 'freq_dependent'], "Calibration must be either 'freq_independent' or 'freq_dependent'"
+
+    model_data_paths = sorted(glob.glob(os.path.join(model_data_dir, '*.npz')), key=sequence_number) #load in the awac data paths
+    n_hours = len(model_data_paths)  # number of hours of data - one hour per burst (burst is the first 35 minutes of DAS data in each hour)
+
+    channel_grid = np.load(orientation_path, allow_pickle=True)
+    channel_orientations = get_channel_orientation(channel_grid, config.orientation_half_window) #shape (n_channels)
+
+    cos_all, gain_all, depth_all, day_all = [], [], [], []
+
+    for hour in tqdm(range(n_hours), colour='yellow'):
+
+        timestamp = sequence_number(model_data_paths[hour]) #pull the timestamp from the awac path
+
+        # pull Modeled AWAC spectrum
+        model_data_path = os.path.join(model_data_dir, f'Calib_{timestamp.strftime("%Y-%m-%d_%H_%M_%S")}.npz')  # define awac data path
+        model_data = np.load(model_data_path, allow_pickle=True)  # read the data
+        if 'arr_0' in model_data:
+            model_data = model_data['arr_0'].item()  # open the dictionary and get past the initial format
+
+        # change the true channel number to the channel index
+        true_channels = model_data['channel_number']  # pull the true channel values
+        channel_index = np.argmin(np.abs(channel - true_channels))  # pull the index needed for slicing arrays correctly
+
+        chnl_orientation = channel_orientations[channel_index] #orientation at the local channel in radians relative to shore normal - do not need to correct for FRF orientation
+
+        calibration_flag = model_data['calibration_flag']  # flag for whether the calibration worked or failed a check, 1 is good, 0 means fail
+
+        if calibration_flag[channel_index] == 0:  # skip data point if invalid calibration
+            continue
+
+        #use this burst's own coefficient which is stored in the burst file
+        C = model_data['calibration_coefficient_freq_dependent']  # shape (n_channels, n_freqs)
+        das_gain = 1 / C #gain = response / forcing -> DAS/AWAC, which is the inverse of the calibration
+
+        water_depth = model_data['water_depth']
+
+        #load awac/model data -> this is the forcing, pull the energy weighted direction from this
+        S_f_theta = model_data['awac_corrected_directional_spectrum'] #2D wave spectrum recorded by the awac (n_channels, n_freqs, n_dirs)
+        S_f = model_data['awac_corrected_frequency_spectrum']
+        S_weight = model_data['awac_cable_weighted_frequency_spectrum']
+        freq_bins = model_data['awac_frequency_bins'] #frequency bins (n_freqs)
+        dir_bins = model_data['awac_directional_bins'] #direction bins (n_dirs)
+
+        # #sanity check
+        # plt.plot(freq_bins, S_f[channel_index, :], color='red', label='unweighted')
+        # plt.plot(freq_bins, S_weight[channel_index, :], color='blue', label='weighted')
+        # plt.legend()
+        # plt.show()
+        # plt.close('all')
+
+        # S_f = integrate_spectrum(S_f_theta, dir_bins, axis=-1, integrate_over='direction') #1D direction spectrum, (n_channels, n_dirs)
+        # peak_freq_idx = np.argmax(S_f[channel_index, :], axis=-1) #peak frequency index
+        # peak_freq = freq_bins[peak_freq_idx] #get peak frequency
+        # peak_freq_bins.append(peak_freq)  #append peak frequency to list over time - this will be used to choose the frequency bin to plot
+
+        # trig for wave refraction - AWAC measures wave direction in degrees COMING FROM true north
+        theta0_deg_grid = -(dir_bins - config.FRF_orientation)  # convert measured wave angle to xFRF shore normal convention for snells law - shore normal pointing offshore. direction bins oriented to FRF
+        theta0_deg_grid = (theta0_deg_grid + 180) % 360 - 180  # wrap to -180, 180. #waves propagating in opposite direction of positive x axis. (positive x points offshore, bin 0 is now bin -71.8535)
+        # waves are positive COMING FROM the north (CCW from 0) and negative when COMING FROM the south (CW from 0) -> to reverse, take the negative sign away from line 138
+
+        theta0_rel_grid = theta0_deg_grid - chnl_orientation  #shape (n_dirs)
+
+        wave_band = (freq_bins >= config.wave_band_min) & (freq_bins <= config.wave_band_max)
+        freq_bin_idx = np.argmin(np.abs(freq_bins[wave_band] - 0.15))
+
+        # print(freq_bins[wave_band])
+
+        #pull the energy weighted direction
+        A = np.nansum(S_f_theta[channel_index, freq_bin_idx, :] * np.cos(np.deg2rad(theta0_rel_grid)), axis=-1)
+        B = np.nansum(S_f_theta[channel_index, freq_bin_idx, :] * np.sin(np.deg2rad(theta0_rel_grid)), axis=-1)
+        theta_m = np.atan2(B, A) #energy weighted direction for each frequency bin (n_freqs)
+
+        cos_theta_m = np.abs(np.cos(theta_m)) #cos(theta)  #abs, a single cable can't tell the sign of theta. shape: (n_freqs)
+
+        A1 = np.nansum(S_f_theta[channel_index, wave_band, :] * np.cos(np.deg2rad(theta0_rel_grid)), axis=-1)
+        B1 = np.nansum(S_f_theta[channel_index, wave_band, :] * np.sin(np.deg2rad(theta0_rel_grid)), axis=-1)
+        theta_m1 = np.atan2(B1, A1)  # energy weighted direction for each frequency bin (n_freqs)
+        cos_theta_m1 = np.abs(np.cos(theta_m1))  # cos(theta)  #abs, a single cable can't tell the sign of theta. shape: (n_freqs)
+
+        # in the loop, replace the scatter with:
+        g = das_gain[channel_index, freq_bin_idx]
+        if np.isfinite(g) and g > 0:
+            cos_all.append(cos_theta_m)
+            gain_all.append(g)
+            depth_all.append(water_depth[channel_index])
+            day_all.append(timestamp.date())
+
+        # fig, axes1 = plt.subplots(1, 1, figsize=(10, 10))
+        # sc = axes1.scatter(cos_theta_m1, das_gain[channel_index, :], c=freq_bins[wave_band], cmap='viridis')  #das gain v energy weighted direction colored by frequency, freq_bins[wave_band]
+        # axes1.set_xlabel('Forcing (cos_theta)')
+        # axes1.set_ylabel('das_gain (response / forcing)')
+        # axes1.set_title(f'Channel {channel}, {timestamp}')
+        # fig.colorbar(sc, ax=axes1, label='Frequency (Hz)')
+        #
+        # plt.tight_layout()
+        # plt.show()
+        # plt.close('all')
+
+    print(f'Channel Orientation WRT Shore Normal: {chnl_orientation:.2f}')
+
+    cos_all, gain_all, depth_all = map(np.array, (cos_all, gain_all, depth_all))  #map all lists to arrays, shape(n_bursts)
+    day_all = np.array(day_all)
+    gain_rel = np.array([g / np.median(gain_all[day_all == d]) for g, d in zip(gain_all, day_all)]) #coupling can cause noise from day to day. normalizing by the median helps suppress that.
+
+    #select depths only in a certain range to isolate only a certain range of depths
+    d0 = np.median(depth_all)
+    sel = np.abs(depth_all - d0) <= 0.5 #window half width in meters
+    print(f'{sel.sum()} of {len(sel)} bursts kept, depth {d0:.2f} ± 0.5 m')
+
+    fig, axes = plt.subplots(1, 1, figsize=(10, 10))
+    axes.set_xlabel('Forcing (cos_theta)')
+    axes.set_ylabel('das_gain (response / forcing)')
+    axes.set_title(f'Channel {channel}')
+
+    x = cos_all**1
+    sc = axes.scatter(x[sel], gain_rel[sel], c=depth_all[sel], cmap='viridis')
+    fig.colorbar(sc, ax=axes, label='Water Depth (m)')
+
+    x_sel = cos_all[sel]
+    g_sel = gain_rel[sel]
+
+    bins = np.linspace(x_sel.min(), x_sel.max(), 8)
+    idx = np.digitize(x_sel, bins)
+    idx = np.clip(idx, 1, len(bins) - 1)  # puts the maximum point in the last bin instead of dropping it
+
+    cen, med = [], []
+    for i in range(1, len(bins)):
+        m = idx == i
+        if m.sum() > 5:
+            cen.append(x_sel[m].mean())
+            med.append(np.median(g_sel[m]))
+
+    axes.plot(cen, med, 'r-o', lw=2, label='binned median')
+    axes.legend()
+
+    # slope, intercept = np.polyfit(x, gain_rel, 1)
+    # axes.plot(x, slope * x + intercept, 'k--', label=f'fit slope = {slope:.2f}')
+    # axes.set_xlabel('cos⁴θ')
+    # axes.set_ylabel('gain / daily median gain')
+    # axes.legend()
+
+    plt.tight_layout()
+    plt.show()
+    plt.close('all')
+
+
+
+
 
 if __name__ == "__main__":
 
@@ -1433,6 +1639,13 @@ if __name__ == "__main__":
     # endtime = datetime(2026, 6, 6, 23, 59, 59, tzinfo=timezone.utc)
 
     # xfrf 300m awac channel location 208. 600m awac is located at channel 402 --> approximate locations based on xFRF location of channels and AWAC
+
+    '''TRUE CHANNEL INDEX'''
+    # model_data = np.load(config.data_directory / 'frf_awac/SEP20_SEP30/calibration_burst_600_weighted/Calib_2026-09-20_00_00_00.npz', allow_pickle=True)  # read the data
+    # # change the true channel number to the channel index
+    # true_channels = model_data['channel_number']  # pull the true channel values
+    # channel_index = np.argmin(np.abs(channel - true_channels))  # pull the index needed for slicing arrays correctly
+    # true_channel = true_channels[channel_index]
 
 
     '''CREATE WATERFALL PLOT'''
@@ -1510,35 +1723,36 @@ if __name__ == "__main__":
     # AWAC300_v_AWAC600(awac_data_dir, save_dir)
 
     '''FREQUENCY DEPENDENT CALIBRATION COEFFICIENT - DAS V MODEL'''
-    target_time = datetime(2026, 6, 2, 23, 0, 0)  # target time to check spectra        #MAKE SURE THIS IS UPDATED BY RUNNING UTILS.PY. OTHERWISE, IT WILL BE AN OLD FILE CAUSING ERRORS
-    das_data_paths = sorted(glob.glob(str(config.data_directory / 'for_OSU_processed/**/*')), key=sequence_number)
-    model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
-    save_path = config.figure_directory / 'area_matching_freq_dependent'
-    # allAvg_C_f_path = config.data_directory / 'frf_awac/freq_dependent_calib_coeff/avg_calibCoeff_freqDependent.npy'   #entire dataset averaged c(f)
-    dayAvg_C_f_paths = glob.glob(str(config.data_directory / 'frf_awac/freq_dependent_calib_coeff_weighted/*.npy'))  #day averaged c(f)
-    filtered_files = sorted([f for f in dayAvg_C_f_paths if any(char.isdigit() for char in os.path.basename(f))], key=sequence_number)  #remove files without a number in the path
-    Calibrated_DAS_freq_dependent_v_Model(das_data_paths, model_data_dir, filtered_files, save_path, target_time, channel=330)
+    # target_time = datetime(2026, 6, 2, 23, 0, 0)  # target time to check spectra        #MAKE SURE THIS IS UPDATED BY RUNNING UTILS.PY. OTHERWISE, IT WILL BE AN OLD FILE CAUSING ERRORS
+    # das_data_paths = sorted(glob.glob(str(config.data_directory / 'for_OSU_processed/**/*')), key=sequence_number)
+    # model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
+    # save_path = config.figure_directory / 'area_matching_freq_dependent'
+    # # allAvg_C_f_path = str(config.data_directory / 'frf_awac/freq_dependent_calib_coeff/avg_calibCoeff_freqDependent.npy')   #entire dataset averaged c(f)
+    # dayAvg_C_f_paths = glob.glob(str(config.data_directory / 'frf_awac/freq_dependent_calib_coeff_weighted/*.npy'))  #day averaged c(f)
+    # filtered_files = sorted([f for f in dayAvg_C_f_paths if any(char.isdigit() for char in os.path.basename(f))], key=sequence_number)  #remove files without a number in the path
+    # Calibrated_DAS_freq_dependent_v_Model(das_data_paths, model_data_dir, filtered_files, save_path, target_time, channel=330)
 
     '''FREQUENCY DEPENDENT CALIBRATION COEFFICIENT OVER TIME'''
     # # average frequency dependent calibration coefficient over all data bursts
     # save_dir = config.figure_directory
-    # model_dir = config.data_directory / 'frf_awac/calibration_data_burst_600'
-    # C_f_v_Time(model_dir, save_dir, channel=402)
+    # model_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
+    # C_f_v_Time(model_dir, save_dir, channel=330)
 
-    '''COMPUTE BULK WAVE STATISTICS AT A CHANNEL'''
-    # model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
-    # das_data_paths = sorted(glob.glob(str(config.data_directory / 'for_OSU_processed/**/*')), key=sequence_number)
-    # dayAvg_C_f_paths = glob.glob(str(config.data_directory / 'frf_awac/freq_dependent_calib_coeff_weighted/*.npy'))  # day averaged c(f)
+    '''COMPUTE BULK WAVE STATISTICS AT A CHANNEL'''   #TODO: create a get das bulk wave stats function and get awac bulk wave stats
+    # model_data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600_weighted'
+    # das_data_paths = sorted(glob.glob(str(config.data_directory / 'new_frf/processed/2026/09-Sep/**/*')), key=sequence_number)
+    # allAvg_C_f_path = str(config.data_directory / 'frf_awac/SEP20_SEP30/freq_dependent_calib_coeff_weighted/avg_calibCoeff_freqDependent.npy')   #entire dataset averaged c(f)
+    # dayAvg_C_f_paths = glob.glob(str(config.data_directory / 'frf_awac/SEP20_SEP30/freq_dependent_calib_coeff_weighted/*.npy'))  # day averaged c(f)
     # filtered_files = sorted([f for f in dayAvg_C_f_paths if any(char.isdigit() for char in os.path.basename(f))], key=sequence_number)  # remove files without a number in the path
-    # save_path = config.figure_directory / 'wave_information'
-    # Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, filtered_files, save_path, channel=330, calibration='freq_independent')
+    # save_path = config.figure_directory / 'bulk_wave_stats'
+    # Compare_Bulk_Wave_Stats(model_data_dir, das_data_paths, filtered_files, save_path, channel=436, calibration='freq_dependent', config=config)
 
     '''C_f v directional weight'''
-    # weighted_model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
-    # unweighted_model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600'
+    # weighted_model_data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600_weighted'
+    # unweighted_model_data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
     # save_dir = config.figure_directory / 'wave_information'
-    # # C_f_v_direction(weighted_model_data_dir, save_dir, channel=402)
-    # C_f_v_direction_comp(weighted_model_data_dir, unweighted_model_data_dir, save_dir, channel=402, config=config)
+    # C_f_v_direction(weighted_model_data_dir, save_dir, channel=436)
+    # C_f_v_direction_comp(weighted_model_data_dir, unweighted_model_data_dir, save_dir, channel=436, config=config)
 
     '''C_f v AWAC WAVE DIRECTION - DIRECTIONAL WEIGHT TEST'''
     # weighted_model_data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
@@ -1563,13 +1777,20 @@ if __name__ == "__main__":
     # save_path = str(config.figure_directory)
     # waterFall(das_data_paths, save_path, channel_spacing=1.6, starttime=datetime(2026, 7, 7, 20, 0, 0), endtime=datetime(2026, 7, 7, 20, 21, 0))
 
+    '''C_f VS. WAVE ANGLE'''
+    das_data_paths = sorted(glob.glob(str(config.data_directory / 'new_frf/processed/2026/09-Sep/**/*')), key=sequence_number) #das data
+    model_data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'  #awac or model data depending on the channel
+    dayAvg_C_f_paths = glob.glob(str(config.data_directory / 'frf_awac/SEP20_SEP30/freq_dependent_calib_coeff/*.npy'))  # day averaged c(f)
+    calibCoeff_paths = sorted([f for f in dayAvg_C_f_paths if any(char.isdigit() for char in os.path.basename(f))], key=sequence_number)  # remove files without a number in the path
+    save_path = str(config.figure_directory)
+    channel_grid_path = str(config.data_directory / 'frf_awac/new_DAS_XYZgrid.pkl')
+    dasGain_v_angle(model_data_dir, channel=125, orientation_path=channel_grid_path, calibration='freq_dependent', config=config)
+
     #TODO: look at residual spectrum - compute rmse.  function for compute residual - allow for either one x in t or one t in x.
 
     #TODO: look at spectrograms of the DAS data and the AWAC data over the entire dataset - plus directional spectra and directional spread
 
     #TODO: make a run frf DAS Plots script at the end of this
-
-    #TODO: check that the pressure response value Kp (k and h) is the same for the calibration script and the plotting script
 
     #TODO: evaluate bulk wave statistics at 300m AWAC and DAS measurements - prove calibration is good in the cross-shore leg between the two AWACs
 
@@ -1581,8 +1802,14 @@ if __name__ == "__main__":
     #TODO: ask if we should consider the z location of the channels as just the bathymetry or the bathy + burial. Currently I am doing bathy + burial. but signal will degrade with further burial.
     # we also only want to reproduce the pressure spectrum seen at the seafloor, not buried under the seafloor
 
-    #TODO: fix the channel index v true channel number discrepancy. ex: AWAC channel index is 330 but true channel value is
+    #TODO: fix the channel index v true channel number discrepancy. ex: AWAC channel index is 330 but true channel value is 436
 
-    #TODO: look at signal response v cable and wave orientation. Just simple analysis
+    #TODO: reformat the repository data storage to be more organized
 
+    #TODO: maybe save the das spectrum during the calibration -> then no rebinning during other plotting steps
 
+    #TODO: what is the relationship between using regular wavenumber and alongcable wavenumber in the calibration?
+
+    #TODO: check for C(f) v f with this new division by wavenumber, if wavenumber dependence is removed C(f) would be flat.
+
+    #TODO: will have to account for gaps in the data for channels/channel index. Ex: if a user inputs a channel that doesn't exist it current selects the nearest channel

@@ -1285,34 +1285,37 @@ def build_DAS_grid(mat_path, save_path):
 
 
 '''PLOTS OF DUCK 17M WAVE AND WIND INFORMATION'''
-# data_path = './data/433p1_rt.nc'
+# data_path = './data/FRF-ocean_waves_waverider-17m_202609.nc'
 # data = xr.open_dataset(data_path)
 #
 # #wave information - drop metadata
 # WaveHs = data['waveHs'].values
 # T = data['waveTp'].values
-# WaveTime = data['waveTime'].values
+# WaveTime = data['time'].values
+# # WaveTime = data['waveTime'].values
 # meanDirection = data['waveMeanDirection'].values
-# peakDirection = data['waveDp'].values
+# peakDirection = data['wavePeakDirectionPeakFrequency'].values
+# # peakDirection = data['waveDp'].values
 #
 # #convert to pandas dataframe
 # df = pd.DataFrame({
 #     'Hs': WaveHs,
 #     'Peak Period': T,
 #     'Time': WaveTime,
-#     'Peak Direction': peakDirection
+#     'Peak Direction': peakDirection,
+#     'Mean Direction': meanDirection
 # })
 #
 # #clip dataframe to desired date range
-# start_time = datetime(2026, 7, 6, 0, 0, 0)
-# end_time = datetime(2026, 7, 8, 0, 0, 0)
+# start_time = datetime(2026, 9, 20, 0, 0, 0)
+# end_time = datetime(2026, 9, 30, 0, 0, 0)
 #
 # # print(df['Time'])
 #
 # df_clipped = df[(df['Time'] > start_time) & (df['Time'] < end_time)]
 #
 # #plot
-# fig, axes = plt.subplots(2, 1, figsize=(15, 10))
+# fig, axes = plt.subplots(3, 1, figsize=(15, 10))
 #
 # axes[0].plot(df_clipped['Time'], df_clipped['Hs'], color='red')
 # axes[0].set_xlabel('Time')
@@ -1320,21 +1323,29 @@ def build_DAS_grid(mat_path, save_path):
 # axes[0].set_title('Significant Wave Height Over Time')
 # axes[0].grid()
 #
-# axes[1].plot(df_clipped['Time'], df_clipped['Peak Direction'], color='blue')
-# axes[1].axhline(71.8538, color='black', linestyle='--', label='xFRF shore normal')
+# axes[1].plot(df_clipped['Time'], df_clipped['Peak Period'], color='green')
 # axes[1].set_xlabel('Time')
-# axes[1].set_ylabel('Direction (degrees CW relative to true north)')
-# axes[1].set_title('Peak Wave Direction Over Time')
+# axes[1].set_ylabel('Peak Period (s)')
+# axes[1].set_title('Peak Period Over Time')
 # axes[1].grid()
+#
+# axes[2].plot(df_clipped['Time'], df_clipped['Mean Direction'], color='blue')
+# axes[2].axhline(71.8538, color='black', linestyle='--', label='xFRF shore normal')
+# axes[2].set_xlabel('Time')
+# axes[2].set_ylabel('Direction (degrees CW relative to true north)')
+# axes[2].invert_yaxis() #invert the y axis so that waves from the north are on top while waves from the south are on the bottom
+# axes[2].set_title('Mean Wave Direction Over Time')
+# axes[2].grid()
 # # axes[1].set_ylim(71.8538 - 90, 71.8535 + 90)  #east coast beach
-# axes[1].legend(loc='upper left')
+# axes[2].legend(loc='upper left')
 #
 # fig.suptitle(f'CDIP 433 - Duck FRF 17m Buoy: Wave Information {start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}', fontsize=16, fontweight='bold')
 #
 # plt.tight_layout()
-# plt.savefig(f'./figures/waveInformation_{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}.png')
+# plt.savefig(f'./figures/wave_information/waveInformation_{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}.png')
 # plt.show()
 # plt.close('all')
+
 
 '''WIND'''
 # wind_path = './data/windData.txt'
@@ -3453,91 +3464,91 @@ print(f'Channel for 600m xFRF AWAC: {results[600]}')  #402 - old, 330 - new (436
 
 
 '''CABLE ORIENTATION USING ROBS DAS LOCATIONS'''
-mat_path = config.data_directory / 'frf_awac/DAS2026BestChannelPositionsAsOf091826UseMe.mat'
-# read_mat(mat_path) #recursively print everything in the mat file
-
-save_path = config.data_directory / 'frf_awac/new_DAS_XYZgrid.pkl'
-
-build_DAS_grid(mat_path, save_path) #build the new DAS grid
-
-half_window = 2
-#load new DAS grid - determine orientation for each point
-das_grid = np.load(save_path, allow_pickle=True)
-
-a = das_grid['chnls'] #true channel numbers
-x1 = das_grid['x1_ind']
-y1 = das_grid['y1_ind']
-x2 = das_grid['x2_ind']
-y2 = das_grid['y2_ind']
-xs = das_grid['xs']
-
-def get_channel_orientation(das_grid, half_window=5):
-
-    '''get the orientation of the channels relative to shore normal - 71.8535 degrees relative to true North'''
-    xs = das_grid['xs'] #all x coords
-    ys = das_grid['ys'] # all y coords
-    n = len(xs) # number of channels
-
-    orientation = np.zeros(n) #initialize orientation array
-    for ind in range(n): #loop through channel locations and indices
-        if ind - half_window < 0:  #use a one-sided window if the low index is near the end of the cable
-            low = 0
-            high = 0 + (2 * half_window)
-        elif ind + half_window > n-1: #use a one-sided window if the high index is near the end of the cable
-            low = n-1 - (2 * half_window)
-            high = n-1
-        else:  #use half window centered on the index otherwise
-            low = ind - half_window #low index of the window
-            high = ind + half_window # high index of the window
-
-        pts = np.column_stack([xs[low:high + 1], ys[low:high + 1]]) #get the points in the window
-        pts = pts - pts.mean(axis=0) #center the points around the mean - shape: (half_window, 2)
-
-        _, _, vt = np.linalg.svd(pts, full_matrices=False) #given a point cloud (pts), find the axes of the cloud.
-        vx, vy = vt[0] #vt[0] is the direction along which the cloud is the longest (highest variance). This is the direction of the cable in the window. vx, vy are the x and y component vectors.
-        #the line through the centroid along vt[0] minimizes the sum of squared perpendicular distances from the points to the line.
-        #returns of s[0] and s[1] can be used to find window size. S[1] / S[0] will be near zero for a straight line. S is proportional to how spread out the points are along the axes.
-
-        orientation_deg = np.degrees(np.arctan2(vy, vx)) #orientation in degrees - relative to shore normal. Positive orientation CCW from zero, negative CW from zero. To swap, add a '-' to vy
-
-        orientation_wrapped = (orientation_deg + 90) % 180 - 90
-        orientation[ind] = orientation_wrapped
-
-    return orientation
-
-orientation = get_channel_orientation(das_grid, half_window)
-# orientation = np.abs(orientation) #- config.FRF_orientation
-#plot the orientation of the cable
-fig = plt.figure(figsize=(8, 8))
-
-axes = fig.add_subplot(1, 1, 1)
-sc = axes.scatter(das_grid['xs'], das_grid['ys'], c=orientation, cmap='bwr', vmin=-90, vmax=90, s=3)
-# axes.set_ylim(600, 1200)
-# axes.set_xlim(0, 850)
-axes.set_aspect('equal')
-axes.set_facecolor('grey')
-axes.set_xlabel('xFRF (m)')
-axes.set_ylabel('yFRF (m)')
-axes.set_title('DAS channel orientation relative to shore normal')
-
-# axes1 = fig.add_subplot(2, 1, 2, polar=True)  #COLORWHEEL - SAVE FOR LATER USE
-# r = np.linspace(0.3, 1, 100)          # Controls inner radius (donut hole) and outer limit
-# theta = np.linspace(0, 2 * np.pi, 200)  # full 360 degrees rotation
-# R, Theta = np.meshgrid(r, theta)
-# mesh = axes1.pcolormesh(Theta, R, Theta, cmap='hsv', shading='auto') #colorwheel
+# mat_path = config.data_directory / 'frf_awac/DAS2026BestChannelPositionsAsOf091826UseMe.mat'
+# # read_mat(mat_path) #recursively print everything in the mat file
 #
-# axes1.set_yticklabels([])  # Hide radial ticks
-# axes1.grid(False)          # Turn off gridlines
-# axes1.spines['polar'].set_visible(False)  # Remove the outer border ring
-
-divider = make_axes_locatable(axes)
-cax = divider.append_axes("right", size="5%", pad=0.1)
-fig.colorbar(sc, cax=cax, label='Cable Orientation from Shore Normal (deg)')
-
-plt.tight_layout()
-plt.savefig(config.figure_directory / 'DAS_cable_orientation.png')
-plt.show()
-plt.close('all')
+# save_path = config.data_directory / 'frf_awac/new_DAS_XYZgrid.pkl'
+#
+# build_DAS_grid(mat_path, save_path) #build the new DAS grid
+#
+# half_window = 2
+# #load new DAS grid - determine orientation for each point
+# das_grid = np.load(save_path, allow_pickle=True)
+#
+# a = das_grid['chnls'] #true channel numbers
+# x1 = das_grid['x1_ind']
+# y1 = das_grid['y1_ind']
+# x2 = das_grid['x2_ind']
+# y2 = das_grid['y2_ind']
+# xs = das_grid['xs']
+#
+# def get_channel_orientation(das_grid, half_window=5):
+#
+#     '''get the orientation of the channels relative to shore normal - 71.8535 degrees relative to true North'''
+#     xs = das_grid['xs'] #all x coords
+#     ys = das_grid['ys'] # all y coords
+#     n = len(xs) # number of channels
+#
+#     orientation = np.zeros(n) #initialize orientation array
+#     for ind in range(n): #loop through channel locations and indices
+#         if ind - half_window < 0:  #use a one-sided window if the low index is near the end of the cable
+#             low = 0
+#             high = 0 + (2 * half_window)
+#         elif ind + half_window > n-1: #use a one-sided window if the high index is near the end of the cable
+#             low = n-1 - (2 * half_window)
+#             high = n-1
+#         else:  #use half window centered on the index otherwise
+#             low = ind - half_window #low index of the window
+#             high = ind + half_window # high index of the window
+#
+#         pts = np.column_stack([xs[low:high + 1], ys[low:high + 1]]) #get the points in the window
+#         pts = pts - pts.mean(axis=0) #center the points around the mean - shape: (half_window, 2)
+#
+#         _, _, vt = np.linalg.svd(pts, full_matrices=False) #given a point cloud (pts), find the axes of the cloud.
+#         vx, vy = vt[0] #vt[0] is the direction along which the cloud is the longest (highest variance). This is the direction of the cable in the window. vx, vy are the x and y component vectors.
+#         #the line through the centroid along vt[0] minimizes the sum of squared perpendicular distances from the points to the line.
+#         #returns of s[0] and s[1] can be used to find window size. S[1] / S[0] will be near zero for a straight line. S is proportional to how spread out the points are along the axes.
+#
+#         orientation_deg = np.degrees(np.arctan2(vy, vx)) #orientation in degrees - relative to shore normal. Positive orientation CCW from zero, negative CW from zero. To swap, add a '-' to vy
+#
+#         orientation_wrapped = (orientation_deg + 90) % 180 - 90
+#         orientation[ind] = orientation_wrapped
+#
+#     return orientation
+#
+# orientation = get_channel_orientation(das_grid, half_window)
+# # orientation = np.abs(orientation) #- config.FRF_orientation
+# #plot the orientation of the cable
+# fig = plt.figure(figsize=(8, 8))
+#
+# axes = fig.add_subplot(1, 1, 1)
+# sc = axes.scatter(das_grid['xs'], das_grid['ys'], c=orientation, cmap='bwr', vmin=-90, vmax=90, s=3)
+# # axes.set_ylim(600, 1200)
+# # axes.set_xlim(0, 850)
+# axes.set_aspect('equal')
+# axes.set_facecolor('grey')
+# axes.set_xlabel('xFRF (m)')
+# axes.set_ylabel('yFRF (m)')
+# axes.set_title('DAS channel orientation relative to shore normal')
+#
+# # axes1 = fig.add_subplot(2, 1, 2, polar=True)  #COLORWHEEL - SAVE FOR LATER USE
+# # r = np.linspace(0.3, 1, 100)          # Controls inner radius (donut hole) and outer limit
+# # theta = np.linspace(0, 2 * np.pi, 200)  # full 360 degrees rotation
+# # R, Theta = np.meshgrid(r, theta)
+# # mesh = axes1.pcolormesh(Theta, R, Theta, cmap='hsv', shading='auto') #colorwheel
+# #
+# # axes1.set_yticklabels([])  # Hide radial ticks
+# # axes1.grid(False)          # Turn off gridlines
+# # axes1.spines['polar'].set_visible(False)  # Remove the outer border ring
+#
+# divider = make_axes_locatable(axes)
+# cax = divider.append_axes("right", size="5%", pad=0.1)
+# fig.colorbar(sc, cax=cax, label='Cable Orientation from Shore Normal (deg)')
+#
+# plt.tight_layout()
+# plt.savefig(config.figure_directory / 'DAS_cable_orientation.png')
+# plt.show()
+# plt.close('all')
 
 
 '''FRF v PacWAVE JSON, DAS CHECK FOR CHRIS' WORK'''
@@ -3546,3 +3557,6 @@ plt.close('all')
 # test_json = config.documentation_directory / 'ONYX-0564 Fiber 1__SimpleLinearAssetChainFiber1_V2_v50_engineeringChain.json'  #engineering chain json
 #
 # read_Json(frf_json)
+
+
+

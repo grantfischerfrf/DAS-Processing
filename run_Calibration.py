@@ -16,15 +16,15 @@ if __name__ == "__main__":
     # --- BURST LEVEL CALIBRATION ---
     config = DASConfig() #initialize configuration parameters
 
-    all_files = sorted(glob.glob(f'{config.data_directory}/for_OSU_processed/**/*'), key=sequence_number) #list of sorted DAS files in the data folder
+    all_files = sorted(glob.glob(str(config.data_directory / 'new_frf/processed/2026/09-Sep/**/*')), key=sequence_number) #list of sorted DAS files in the data folder
 
-    save_folder = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
+    save_folder = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
     DAS_XYZ_path = config.data_directory / 'frf_awac/new_DAS_XYZgrid.pkl'
-    AWAC1_path = config.data_directory / 'frf_awac/FRF-ocean_waves_sig940-600_202606.nc'
+    AWAC1_path = config.data_directory / 'frf_awac/FRF-ocean_waves_sig940-600_202609.nc'
 
     os.makedirs(save_folder, exist_ok=True)
 
-    # group into top of the hour 35 minute bursts of files
+    # group into top of the hour 35 minute bursts of files -> THIS IS BASED ON THE FACT THAT THE AWACS RECORD A DATA BURST EVERY HOUR
     BURST_DURATION_MIN = config.burst_duration  #how long each burst is -> 35 minutes
     MIN_FILES_PER_BURST = config.min_files_per_burst  # accept bursts greater than 6 files (allows for edge-of-dataset partial hours)
     BURST_TOLERANCE_SEC = config.burst_tolerance_sec #tolerance in seconds

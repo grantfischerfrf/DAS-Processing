@@ -42,7 +42,7 @@ class DASConfig():
     wave_band_max: float = 0.3 # Hz - upper limit of the wave band
     nperseg: int = 512 # number of points in each segment for the Welch estimate
     noverlap: int = field(init=False) # number of points to overlap between segments for the Welch estimate
-    directional_weight: int = 4 # exponent used in the directional weighting of the model spectra in Calibration.py
+    directional_weight: int = 0 # exponent used in the directional weighting of the model spectra in Calibration.py
 
     # --- DIRECTORIES ---
     root: Path = Path('.') #'.' means current working directory

@@ -391,8 +391,10 @@ def average_C_f_over_all_bursts(data_dir, save_dir):
     c_all = []  # empty array for calibration coefficients
     tqdm.write('Loading Calibration Coefficients...')
     for path in tqdm(calib_data_paths, colour='yellow'):
+
         data = np.load(path, allow_pickle=True)  # load data
-        data = data['arr_0'].item()  # go through first header
+        if 'arr_0' in data:
+            data = data['arr_0'].item() #go through first header
 
         c = data['calibration_coefficient_freq_dependent']  # pull only the frequency dependent calibration coefficient
 
@@ -689,7 +691,7 @@ def get_channel_orientation(das_grid, half_window=2):
         orientation_deg = np.degrees(np.arctan2(vy, vx)) #orientation in degrees - relative to shore normal. Positive orientation CCW from zero, negative CW from zero. To swap, add a '-' to vy
         orientation_wrapped = (orientation_deg + 90) % 180 - 90
         orientation[ind] = orientation_wrapped
-    return orientation
+    return orientation  #because
 
 
 def read_mat(mat_path):
@@ -793,8 +795,10 @@ if __name__ == "__main__":
     #     f.visititems(print_all_attributes)
 
     #average frequency dependent calibration coefficient over all data bursts
-    save_dir = config.data_directory / 'frf_awac/freq_dependent_calib_coeff_weighted'
-    data_dir = config.data_directory / 'frf_awac/calibration_data_burst_600_weighted'
+    save_dir = config.data_directory / 'frf_awac/SEP20_SEP30/freq_dependent_calib_coeff'
+    os.makedirs(save_dir, exist_ok=True)  #create directory if it does not exist
+
+    data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
     # c_all = average_C_f_over_all_bursts(data_dir, save_dir)
     average_C_f_over_day(data_dir, save_dir)
 
