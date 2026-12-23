@@ -260,7 +260,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                 S1_weight_spectrum[ch, :] = S1_weight # store the weighted spectrum for later saving
                 D_weight[ch] = np.nansum(S1_local[awac_wave_band, :] * D[None, :]) / np.nansum(S1_local[awac_wave_band, :]) # compute the effective directional weight for this channel and store for later saving
 
-                das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**2)), awac_freqs[awac_wave_band]) # compute the variance of the DAS pressure spectrum over the AWAC wave band
+                das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**config.wavenumber_exp)), awac_freqs[awac_wave_band]) # compute the variance of the DAS pressure spectrum over the AWAC wave band
                 awac_psd_variance = np.trapezoid(pressure_spectrum[awac_wave_band], awac_freqs[awac_wave_band]) # compute the variance of the AWAC pressure spectrum over the AWAC wave band
 
                 awac_ok = np.isfinite(awac_psd_variance) and awac_psd_variance > 0 # check if the AWAC variance is finite and positive
@@ -269,7 +269,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                     continue
 
                 C[ch] = awac_psd_variance / das_psd_variance  # frequency independent calibration
-                C_f[ch, :] = pressure_spectrum[awac_wave_band] / das_PSD[awac_wave_band]  # frequency dependent calibration
+                C_f[ch, :] = pressure_spectrum[awac_wave_band] / (das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**config.wavenumber_exp))  # frequency dependent calibration
                 continue
 
             if (ch < alongshore_channel_start) or (ch > alongshore_channel_end): #cross-shore channels
@@ -277,7 +277,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                 ky = k0[:, None] * np.sin(theta0_rad_sorted)[None, :]  # (nf, ndir), constant for every channel due to assumption of straight and parallel depth contours
                 kx_squared = k1 ** 2 - ky ** 2  #shape (nf, ndir) contains some Nans from where there are dry channels
 
-                with np.errstate(invalid="ignore", divide="ignore"):
+                with np.errstate(invalid="ignore", divide="ignore"):  #ignore divide by zeros messages
                     kx = np.sqrt(np.where(kx_squared > 0, kx_squared, np.nan))  # positive root: refracting bins have cos(theta0) > 0
                     cos1 = kx / k1 #recover the cos of the new direction at the current channel location
                     theta1 = np.arctan2(ky, kx) # compute the new direction at the current channel location
@@ -342,8 +342,8 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
             # 1 means waves are ~ cable orientation. 0 means perpendicular waves, oblique waves give intermediate values. This is the fraction of energy the DAS cable sees.
             # no bins needed with np.nansum because it is a ratio here
 
-            # Calibration
-            das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**2)), awac_freqs[awac_wave_band]) #compute the total variance of the das spectrum - band passed
+            # Calibration  #pulling out physics for wavenumber and direction should be the same as correcting for alongcable wavenumber bc Kz**n = k**n * cos**n(theta)
+            das_psd_variance = np.trapezoid((das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**config.wavenumber_exp)), awac_freqs[awac_wave_band]) #compute the total variance of the das spectrum - band passed
             awac_psd_variance = np.trapezoid(pressure_spectrum[awac_wave_band], awac_freqs[awac_wave_band]) #compute the total variance of the awac pressure spectrum - band passed
             if not (np.isfinite(das_psd_variance) and das_psd_variance > 0  #if the das and awac psd variance are not finite and greater than 0:
                     and np.isfinite(awac_psd_variance) and awac_psd_variance > 0):
@@ -351,11 +351,12 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
                 continue
 
             #Frequency Independent Calibration C(x, t)
-            C[ch] = awac_psd_variance / das_psd_variance
+            with np.errstate(divide='ignore', invalid='ignore'):
+                C[ch] = awac_psd_variance / das_psd_variance
 
             #Frequency Dependent Calibration C(x, f, t)
             with np.errstate(divide="ignore", invalid="ignore"): #ignore divide by zero errors and NaN warnings
-                C_f[ch, :] = pressure_spectrum[awac_wave_band] / das_PSD[awac_wave_band]
+                C_f[ch, :] = pressure_spectrum[awac_wave_band] / (das_PSD[awac_wave_band] / (k1.squeeze()[awac_wave_band]**config.wavenumber_exp))
 
         # Saving
         save_dict = {
@@ -374,7 +375,7 @@ def propagate_spectrum(burst_chunk, save_folder, channel_grid,
             "calibration_flag": calibration_flag,
         }
 
-        #**save dict, removes the 'arr0' header and creates a npz file with dictionary keys equal to
+        #**save dict, removes the 'arr0' header and creates a npz file with dictionary keys equal to the input keys
         np.savez_compressed(
             f'{save_folder}/Calib{b_start.strftime("_%Y-%m-%d_%H_%M_%S")}.npz',
             **save_dict,

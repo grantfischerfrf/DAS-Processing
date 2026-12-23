@@ -1285,66 +1285,66 @@ def build_DAS_grid(mat_path, save_path):
 
 
 '''PLOTS OF DUCK 17M WAVE AND WIND INFORMATION'''
-# data_path = './data/FRF-ocean_waves_waverider-17m_202609.nc'
-# data = xr.open_dataset(data_path)
-#
-# #wave information - drop metadata
-# WaveHs = data['waveHs'].values
-# T = data['waveTp'].values
-# WaveTime = data['time'].values
-# # WaveTime = data['waveTime'].values
-# meanDirection = data['waveMeanDirection'].values
-# peakDirection = data['wavePeakDirectionPeakFrequency'].values
-# # peakDirection = data['waveDp'].values
-#
-# #convert to pandas dataframe
-# df = pd.DataFrame({
-#     'Hs': WaveHs,
-#     'Peak Period': T,
-#     'Time': WaveTime,
-#     'Peak Direction': peakDirection,
-#     'Mean Direction': meanDirection
-# })
-#
-# #clip dataframe to desired date range
-# start_time = datetime(2026, 9, 20, 0, 0, 0)
-# end_time = datetime(2026, 9, 30, 0, 0, 0)
-#
-# # print(df['Time'])
-#
-# df_clipped = df[(df['Time'] > start_time) & (df['Time'] < end_time)]
-#
-# #plot
-# fig, axes = plt.subplots(3, 1, figsize=(15, 10))
-#
-# axes[0].plot(df_clipped['Time'], df_clipped['Hs'], color='red')
-# axes[0].set_xlabel('Time')
-# axes[0].set_ylabel('Wave Height (m)')
-# axes[0].set_title('Significant Wave Height Over Time')
-# axes[0].grid()
-#
-# axes[1].plot(df_clipped['Time'], df_clipped['Peak Period'], color='green')
-# axes[1].set_xlabel('Time')
-# axes[1].set_ylabel('Peak Period (s)')
-# axes[1].set_title('Peak Period Over Time')
-# axes[1].grid()
-#
-# axes[2].plot(df_clipped['Time'], df_clipped['Mean Direction'], color='blue')
-# axes[2].axhline(71.8538, color='black', linestyle='--', label='xFRF shore normal')
-# axes[2].set_xlabel('Time')
-# axes[2].set_ylabel('Direction (degrees CW relative to true north)')
-# axes[2].invert_yaxis() #invert the y axis so that waves from the north are on top while waves from the south are on the bottom
-# axes[2].set_title('Mean Wave Direction Over Time')
-# axes[2].grid()
-# # axes[1].set_ylim(71.8538 - 90, 71.8535 + 90)  #east coast beach
-# axes[2].legend(loc='upper left')
-#
-# fig.suptitle(f'CDIP 433 - Duck FRF 17m Buoy: Wave Information {start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}', fontsize=16, fontweight='bold')
-#
-# plt.tight_layout()
-# plt.savefig(f'./figures/wave_information/waveInformation_{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}.png')
-# plt.show()
-# plt.close('all')
+data_path = './data/waves/FRF-ocean_waves_waverider-17m_202607.nc'
+data = xr.open_dataset(data_path)
+
+#wave information - drop metadata
+WaveHs = data['waveHs'].values
+T = data['waveTp'].values
+WaveTime = data['time'].values
+# WaveTime = data['waveTime'].values
+meanDirection = data['waveMeanDirection'].values
+peakDirection = data['wavePeakDirectionPeakFrequency'].values
+# peakDirection = data['waveDp'].values
+
+#convert to pandas dataframe
+df = pd.DataFrame({
+    'Hs': WaveHs,
+    'Peak Period': T,
+    'Time': WaveTime,
+    'Peak Direction': peakDirection,
+    'Mean Direction': meanDirection
+})
+
+#clip dataframe to desired date range
+start_time = datetime(2026, 7, 2, 0, 0, 0)
+end_time = datetime(2026, 7, 20, 0, 0, 0)
+
+# print(df['Time'])
+
+df_clipped = df[(df['Time'] > start_time) & (df['Time'] < end_time)]
+
+#plot
+fig, axes = plt.subplots(3, 1, figsize=(15, 10))
+
+axes[0].plot(df_clipped['Time'], df_clipped['Hs'], color='red')
+axes[0].set_xlabel('Time')
+axes[0].set_ylabel('Wave Height (m)')
+axes[0].set_title('Significant Wave Height Over Time')
+axes[0].grid()
+
+axes[1].plot(df_clipped['Time'], df_clipped['Peak Period'], color='green')
+axes[1].set_xlabel('Time')
+axes[1].set_ylabel('Peak Period (s)')
+axes[1].set_title('Peak Period Over Time')
+axes[1].grid()
+
+axes[2].plot(df_clipped['Time'], df_clipped['Mean Direction'], color='blue')
+axes[2].axhline(71.8538, color='black', linestyle='--', label='xFRF shore normal')
+axes[2].set_xlabel('Time')
+axes[2].set_ylabel('Direction (degrees CW relative to true north)')
+axes[2].invert_yaxis() #invert the y axis so that waves from the north are on top while waves from the south are on the bottom
+axes[2].set_title('Mean Wave Direction Over Time')
+axes[2].grid()
+# axes[1].set_ylim(71.8538 - 90, 71.8535 + 90)  #east coast beach
+axes[2].legend(loc='upper left')
+
+fig.suptitle(f'CDIP 433 - Duck FRF 17m Buoy: Wave Information {start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}', fontsize=16, fontweight='bold')
+
+plt.tight_layout()
+plt.savefig(f'./figures/wave_information/waveInformation_{start_time.strftime("%Y-%m-%d_%H_%M_%S")}_to_{end_time.strftime("%Y-%m-%d_%H_%M_%S")}.png')
+plt.show()
+plt.close('all')
 
 
 '''WIND'''
@@ -2476,9 +2476,9 @@ def build_DAS_grid(mat_path, save_path):
 #check that the rms pressure predicted by linear theory matches the rms pressure derived at the 600m awac over all data bursts.
 
 # modeled_awac_data_dir = './data/frf_awac/calibration_coefficients_burst_600'
-#
-# #data from the 600m awac
-# file_path_600 = './data/frf_awac/FRF-ocean_waves_sig940-600_202606.nc'
+
+#data from the 600m awac
+# file_path_600 = './data/waves/FRF-ocean_waves_sig940-600_202606.nc'
 # S_f_theta_eta_600, freqs_600, dirs_600, time_600, dtheta_600, df_600, T_600, gaugeDepth_600, gaugeElevation_600, bottomElevation_600 = get_AWAC_data(file_path_600)
 #
 # #data from the 300m awac
@@ -2675,40 +2675,40 @@ def build_DAS_grid(mat_path, save_path):
 
 
 '''FIND EXACT CHANNEL LOCATION OF THE AWACS'''
-channel_grid_path = './data/frf_awac/new_DAS_XYZgrid.pkl'
-channel_grid = np.load(channel_grid_path, allow_pickle=True)
-xs = channel_grid['xs']
-zs = channel_grid['zs']
-chnls = channel_grid['chnls']
-
-file_paths = {
-    300: './data/frf_awac/FRF-ocean_waves_sig940-300_202606.nc',
-    600: './data/frf_awac/FRF-ocean_waves_sig940-600_202606.nc'
-}
-
-results = {}
-
-for awac, file_path in file_paths.items():
-
-    data = xr.open_dataset(file_path)
-    long = data['longitude'].values
-    lat = data['latitude'].values
-    #convert lat lon to FRFlocal
-    dict = FRFcoord(long, lat, coordType='LL')
-    xfrf = dict['xFRF'] #x coordinate of awac location
-
-    #find where awac x coordinate aligns with the channel_grid
-    channel_idx = np.argmin(np.abs(xfrf - xs))
-
-    channel = chnls[channel_idx] #pull the true channel value
-    # print(channel_idx)
-
-    results[awac] = channel
-
-
-
-print(f'Channel for 300m xFRF AWAC: {results[300]}')  #208 - old, 132 - new (238 is true channel)
-print(f'Channel for 600m xFRF AWAC: {results[600]}')  #402 - old, 330 - new (436 is true channel)
+# channel_grid_path = './data/frf_awac/new_DAS_XYZgrid.pkl'
+# channel_grid = np.load(channel_grid_path, allow_pickle=True)
+# xs = channel_grid['xs']
+# zs = channel_grid['zs']
+# chnls = channel_grid['chnls']
+#
+# file_paths = {
+#     300: './data/frf_awac/FRF-ocean_waves_sig940-300_202606.nc',
+#     600: './data/frf_awac/FRF-ocean_waves_sig940-600_202606.nc'
+# }
+#
+# results = {}
+#
+# for awac, file_path in file_paths.items():
+#
+#     data = xr.open_dataset(file_path)
+#     long = data['longitude'].values
+#     lat = data['latitude'].values
+#     #convert lat lon to FRFlocal
+#     dict = FRFcoord(long, lat, coordType='LL')
+#     xfrf = dict['xFRF'] #x coordinate of awac location
+#
+#     #find where awac x coordinate aligns with the channel_grid
+#     channel_idx = np.argmin(np.abs(xfrf - xs))
+#
+#     channel = chnls[channel_idx] #pull the true channel value
+#     # print(channel_idx)
+#
+#     results[awac] = channel
+#
+#
+#
+# print(f'Channel for 300m xFRF AWAC: {results[300]}')  #208 - old, 132 - new (238 is true channel)
+# print(f'Channel for 600m xFRF AWAC: {results[600]}')  #402 - old, 330 - new (436 is true channel)
 
 
 '''ENERGY FLUX CONSERVATION CHECK ACROSS CHANNELS'''

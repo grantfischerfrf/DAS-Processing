@@ -16,11 +16,11 @@ if __name__ == "__main__":
     # --- BURST LEVEL CALIBRATION ---
     config = DASConfig() #initialize configuration parameters
 
-    all_files = sorted(glob.glob(str(config.data_directory / 'new_frf/processed/2026/09-Sep/**/*')), key=sequence_number) #list of sorted DAS files in the data folder
+    all_files = sorted(glob.glob(str(config.data_directory / 'DAS_processed/2026_09/**/*')), key=sequence_number) #list of sorted DAS files in the data folder
 
-    save_folder = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
-    DAS_XYZ_path = config.data_directory / 'frf_awac/new_DAS_XYZgrid.pkl'
-    AWAC1_path = config.data_directory / 'frf_awac/FRF-ocean_waves_sig940-600_202609.nc'
+    save_folder = config.data_directory / 'modeling_and_calibration/2026_09/calibration_data_burst_600_weighted'
+    DAS_XYZ_path = config.data_directory / 'bathy/new_DAS_XYZgrid.pkl'
+    AWAC1_path = config.data_directory / 'waves/FRF-ocean_waves_sig940-600_202609.nc'
 
     os.makedirs(save_folder, exist_ok=True)
 

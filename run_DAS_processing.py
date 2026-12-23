@@ -15,10 +15,10 @@ if __name__ == '__main__':
     config = DASConfig() #initialize configuration parameters
 
     #folders containing the data to be processed - I typically run this month by month based on when I need data, but it can easily be changed
-    datafolders = glob.glob(str(config.data_directory / 'new_frf/decimated/2026/09-Sep/*'))
+    datafolders = glob.glob(str(config.data_directory / 'DAS_decimated/2026_07/*'))
 
     #folder where the data is to be saved
-    savedir = config.data_directory / 'new_frf/processed/2026/09-Sep'
+    savedir = config.data_directory / 'DAS_processed/2026_07'
 
     for folder in datafolders:  #loop through each folder in the directory
 

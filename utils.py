@@ -795,10 +795,10 @@ if __name__ == "__main__":
     #     f.visititems(print_all_attributes)
 
     #average frequency dependent calibration coefficient over all data bursts
-    save_dir = config.data_directory / 'frf_awac/SEP20_SEP30/freq_dependent_calib_coeff'
+    save_dir = config.data_directory / 'modeling_and_calibration/2026_09/timeAvg_freq_dependent_calib_coeff_weighted'
     os.makedirs(save_dir, exist_ok=True)  #create directory if it does not exist
 
-    data_dir = config.data_directory / 'frf_awac/SEP20_SEP30/calibration_data_burst_600'
+    data_dir = config.data_directory / 'modeling_and_calibration/2026_09/calibration_data_burst_600_weighted'
     # c_all = average_C_f_over_all_bursts(data_dir, save_dir)
     average_C_f_over_day(data_dir, save_dir)
 
